@@ -1,69 +1,203 @@
 #!/bin/bash
 
+# Reutilitzem les validacions de VLAN (fnc_lan_val_vid, ...)
+source "$DIR_LAN/lan_config_vlan"
+
+######################################################################
+###  Validacions i ajudes
+######################################################################
+
+# Nom d'interficie valid
+fnc_lan_val_int() {
+	[[ "$1" =~ ^[A-Za-z0-9_.-]{1,15}$ ]]
+}
+
+# Existeix aquesta VLAN a la base de dades?
+fnc_lan_bridge_vlan_existeix() {
+	[ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM vlan WHERE vid=$((10#$1));")" != "0" ]
+}
+
+# Interficies que es poden posar al bridge: totes menys lo, les wifi,
+# el propi bridge (br0, br0.X) i la interficie WAN (si hi entra, es perd internet)
+fnc_lan_bridge_interfaces_disponibles() {
+	local wan_int="" interf nom
+
+	if [ -f "$DIR_WAN/wan.conf" ]; then
+		wan_int=$(sed -n 's/^WAN_INT=//p' "$DIR_WAN/wan.conf" | tr -d '"' | head -n1)
+	fi
+
+	for interf in /sys/class/net/*; do
+		nom=$(basename "$interf")
+		[[ "$nom" == "lo" ]] && continue
+		[[ -d "$interf/wireless" ]] && continue
+		[[ "$nom" == "br0" || "$nom" == br0.* ]] && continue
+		[[ -n "$wan_int" && "$nom" == "$wan_int" ]] && continue
+		echo "$nom"
+	done
+}
+
+# Valida untag (0 o un vid que existeix) i tag (0 o llista de vids separats per -).
+# Si es correcte deixa els valors normalitzats a UNTAG_N i TAG_N.
+fnc_lan_bridge_val_vlans() {
+	local untag=$1 tag=$2 v seen=" "
+	UNTAG_N=0
+	TAG_N=0
+
+	if [ "$untag" != "0" ]; then
+		if ! fnc_lan_val_vid "$untag"; then
+			echo "Error: la VLAN untag no es valida"; return 1
+		fi
+		UNTAG_N=$((10#$untag))
+		if ! fnc_lan_bridge_vlan_existeix "$UNTAG_N"; then
+			echo "Error: no existeix la VLAN $UNTAG_N"; return 1
+		fi
+	fi
+
+	if [ "$tag" != "0" ]; then
+		if ! [[ "$tag" =~ ^[0-9]+(-[0-9]+)*$ ]]; then
+			echo "Error: les VLAN tag no son valides (format 2-3)"; return 1
+		fi
+		TAG_N=""
+		for v in ${tag//-/ }; do
+			if ! fnc_lan_val_vid "$v"; then
+				echo "Error: la VLAN tag $v no es valida"; return 1
+			fi
+			v=$((10#$v))
+			if ! fnc_lan_bridge_vlan_existeix "$v"; then
+				echo "Error: no existeix la VLAN $v"; return 1
+			fi
+			if [[ "$seen" == *" $v "* ]]; then
+				echo "Error: la VLAN $v esta repetida"; return 1
+			fi
+			if [ "$v" = "$UNTAG_N" ]; then
+				echo "Error: la VLAN $v no pot ser untag i tag a la vegada"; return 1
+			fi
+			seen+="$v "
+			TAG_N+="${TAG_N:+-}$v"
+		done
+	fi
+
+	if [ "$UNTAG_N" = "0" ] && [ "$TAG_N" = "0" ]; then
+		echo "Error: cal almenys una VLAN (untag o tag)"
+		return 1
+	fi
+}
+
+# L'interficie ja es a la taula?
+fnc_lan_bridge_port_existeix() {
+	[ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM bridge_ports WHERE interface='$1';")" != "0" ]
+}
+
+######################################################################
+###  Configurar Guardar
+######################################################################
 
 fnc_lan_config_bridge_guardar() {
-	echo fnc_lan_config_bridge_guardar
-	
+	#echo fnc_lan_config_bridge_guardar
+
 	MSG="Err: son 3 argumentos: interfaz, untag, tag"
 	if [ $# -lt 3 ]; then
 		echo "$MSG"
 		exit 1
 	fi
-	
+
 	interf=$1
 	vlan_untag=$2
 	vlan_tag=$3
-	
+
+	if ! fnc_lan_val_int "$interf"; then
+		echo "Error: el nom de la interficie no es valid"
+		return 1
+	fi
+	if ! fnc_lan_bridge_interfaces_disponibles | grep -qxF -- "$interf"; then
+		echo "Error: la interficie $interf no es pot afegir al bridge (no existeix, es wifi, es la WAN o es del propi bridge)"
+		return 1
+	fi
+	if fnc_lan_bridge_port_existeix "$interf"; then
+		echo "Error: la interficie $interf ja esta al bridge"
+		return 1
+	fi
+	fnc_lan_bridge_val_vlans "$vlan_untag" "$vlan_tag" || return 1
+
 	sqlite3 "$DIR_BD/$BD" "
-	PRAGMA foreign_keys=ON;
-	
-	INSERT OR IGNORE INTO bridge ports (interf, vlan.untag, vlan.tag) 
-	VALUES ('$interf', '$vlan_untag', '$vlan_tag');
-	"
+	INSERT INTO bridge_ports (interface, vlan_untag, vlans_tag)
+	VALUES ('$interf', '$UNTAG_N', '$TAG_N');
+	" && echo "OK: interficie $interf afegida al bridge"
 }
 
 fnc_lan_config_bridge_esborrar() {
-	echo fnc_lan_config_bridge_esborrar
-	
-	MSG="Err: es 1 argumento vid"
+	#echo fnc_lan_config_bridge_esborrar
+
+	MSG="Err: es 1 argumento: interfaz"
 	if [ $# -lt 1 ]; then
 		echo "$MSG"
 		exit 1
 	fi
-	
+
+	if ! fnc_lan_val_int "$1"; then
+		echo "Error: el nom de la interficie no es valid"
+		return 1
+	fi
+	if ! fnc_lan_bridge_port_existeix "$1"; then
+		echo "Error: la interficie $1 no esta al bridge"
+		return 1
+	fi
+
 	sqlite3 "$DIR_BD/$BD" "
-	PRAGMA foreign_keys = ON;
-	
 	DELETE FROM bridge_ports
 	WHERE interface = '$1';
-	"
+	" && echo "OK: interficie $1 treta del bridge"
 }
 
-
 fnc_lan_config_bridge_modificar() {
-	echo fnc_lan_config_bridge_modificar
-	
-	
-	MSG="Err: son 3 argumentos vid nom ip_xarxa ip_gateway"
-	
+	#echo fnc_lan_config_bridge_modificar
+
+	MSG="Err: son 3 argumentos: interfaz, untag, tag"
 	if [ $# -lt 3 ]; then
 		echo "$MSG"
 		exit 1
 	fi
-	
-	vid=$1
+
+	interf=$1
 	vlan_untag=$2
 	vlan_tag=$3
-	
+
+	if ! fnc_lan_val_int "$interf"; then
+		echo "Error: el nom de la interficie no es valid"
+		return 1
+	fi
+	if ! fnc_lan_bridge_port_existeix "$interf"; then
+		echo "Error: la interficie $interf no esta al bridge"
+		return 1
+	fi
+	fnc_lan_bridge_val_vlans "$vlan_untag" "$vlan_tag" || return 1
+
 	sqlite3 "$DIR_BD/$BD" "
-	PRAGMA foreign_keys=ON;
-	
 	UPDATE bridge_ports
-	SET vlan_untag='$vlan_untag', vlan_tag='$vlan_tag'
-	WHERE interface = '$interface';
-	"
+	SET vlan_untag='$UNTAG_N', vlans_tag='$TAG_N'
+	WHERE interface = '$interf';
+	" && echo "OK: interficie $interf modificada"
 }
 
+######################################################################
+###  Configurar Mostrar
+######################################################################
+
+# lan configurar bridge mostrar              -> interface|vlan_untag|vlans_tag
+# lan configurar bridge mostrar interfaces   -> interficies que es poden afegir
 fnc_lan_config_bridge_mostrar() {
-	echo fnc_lan_config_bridge_mostrar
+	#echo fnc_lan_config_bridge_mostrar
+
+	case "$1" in
+	interfaces)
+		fnc_lan_bridge_interfaces_disponibles
+		;;
+	*)
+		sqlite3 -separator '|' "$DIR_BD/$BD" "
+		SELECT interface, vlan_untag, vlans_tag
+		FROM bridge_ports
+		ORDER BY interface;
+		"
+		;;
+	esac
 }

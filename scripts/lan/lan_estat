@@ -3,6 +3,41 @@
 ######################################################################
 ###  Estat
 ######################################################################
+# ACTIVAT si existe el bridge br0 (activo y con vlan_filtering) y todas
+# las interfaces de las VLAN de la base de datos (br0.X). Si no, DESACTIVAT
+# con el motivo.
 fnc_lan_estat() {
-	echo fnc_lan_estat
+	#echo fnc_lan_estat
+
+	local falten="" if_lan
+
+	if ! ip link show br0 &>/dev/null; then
+		echo "$DESACTIVAT"
+		echo "No existeix el bridge br0"
+		return
+	fi
+
+	if ! ip -o link show br0 | grep -qE '<([^>]*,)?UP(,[^>]*)?>'; then
+		echo "$DESACTIVAT"
+		echo "El bridge br0 no esta actiu"
+		return
+	fi
+
+	if ! ip -d link show br0 | grep -q 'vlan_filtering 1'; then
+		echo "$DESACTIVAT"
+		echo "El bridge br0 no te vlan_filtering"
+		return
+	fi
+
+	for if_lan in $(sqlite3 "$DIR_BD/$BD" "SELECT lan.if_lan FROM vlan JOIN lan ON vlan.lan_id = lan.id ORDER BY vlan.vid;"); do
+		ip link show "$if_lan" &>/dev/null || falten+="$if_lan "
+	done
+
+	if [ -n "$falten" ]; then
+		echo "$DESACTIVAT"
+		echo "Falten les interficies: $falten"
+		return
+	fi
+
+	echo "$ACTIVAT"
 }

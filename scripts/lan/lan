@@ -8,7 +8,7 @@ source "$SCRIPT_DIR/../utils/variables.conf"
 ######################################################################
 
 fnc_lan_configurar() {
-	echo fnc_lan_configurar
+	#echo fnc_lan_configurar
 	MSG="Error: opcio desconeguda falta [ vlan | bridge ]"
 
 	# Comprovem que hi hagi almenys un argument
@@ -38,7 +38,7 @@ fnc_lan_configurar() {
 ######################################################################
 
 fnc_lan_config_vlan() {
-	echo fnc_lan_config_vlan
+	#echo fnc_lan_config_vlan
 	MSG="Error: opcio desconeguda falta [ guardar | esborrar | modificar | mostrar ]"
 
 	# Comprovem que hi hagi almenys un argument

@@ -1,95 +1,181 @@
 #!/bin/bash
 
 ######################################################################
+###  Validacions (els valors acaben dins d'una consulta SQL, per
+###  aixo nomes s'accepta el que es reconeix com a valid)
+######################################################################
+
+# VID: numero entre 1 i 4094
+fnc_lan_val_vid() {
+	[[ "$1" =~ ^[0-9]{1,4}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 4094 ))
+}
+
+# Nom: lletres, numeros, guio i guio baix (1-32 caracters, sense espais)
+fnc_lan_val_nom() {
+	[[ "$1" =~ ^[A-Za-z0-9_-]{1,32}$ ]]
+}
+
+# IP amb prefix, p.e. 10.0.1.1/24
+fnc_lan_val_cidr() {
+	local o
+	[[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/([0-9]{1,2})$ ]] || return 1
+	for o in 1 2 3 4; do
+		(( 10#${BASH_REMATCH[o]} <= 255 )) || return 1
+	done
+	(( 10#${BASH_REMATCH[5]} <= 32 ))
+}
+
+# Les VLAN 1 i 2 son fixes: no es poden esborrar
+fnc_lan_vlan_protegida() {
+	[[ "$1" == "1" || "$1" == "2" ]]
+}
+
+# Comprova els 4 camps d'una VLAN. Escriu l'error i torna 1 si algun no val.
+fnc_lan_val_camps_vlan() {
+	if ! fnc_lan_val_vid "$1"; then
+		echo "Error: el vid ha de ser un numero entre 1 i 4094"; return 1
+	fi
+	if ! fnc_lan_val_nom "$2"; then
+		echo "Error: el nom nomes pot tenir lletres, numeros, - i _ (maxim 32, sense espais)"; return 1
+	fi
+	if ! fnc_lan_val_cidr "$3"; then
+		echo "Error: ip_xarxa no es valida (format 10.0.3.0/24)"; return 1
+	fi
+	if ! fnc_lan_val_cidr "$4"; then
+		echo "Error: ip_gateway no es valida (format 10.0.3.1/24)"; return 1
+	fi
+}
+
+######################################################################
 ###  Configurar Guardar
 ######################################################################
 
 fnc_lan_config_vlan_guardar() {
-	echo fnc_lan_config_vlan_guardar
-	
+	#echo fnc_lan_config_vlan_guardar
+
 	MSG="Err: son 4 argumentos vid nom ip_xarxa ip_gateway"
 	if [ $# -lt 4 ]; then
 		echo "$MSG"
 		exit 1
 	fi
-	
+
 	vid=$1
 	nom=$2
 	ip_xarxa=$3
 	ip_gateway=$4
-	
+
+	fnc_lan_val_camps_vlan "$vid" "$nom" "$ip_xarxa" "$ip_gateway" || return 1
+	vid=$((10#$vid))
+
+	if [ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM vlan WHERE vid=$vid;")" != "0" ]; then
+		echo "Error: ja existeix la VLAN $vid"
+		return 1
+	fi
+	if [ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM lan WHERE ip_xarxa='$ip_xarxa';")" != "0" ]; then
+		echo "Error: la xarxa $ip_xarxa ja la fa servir una altra VLAN"
+		return 1
+	fi
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys=ON;
-	
-	INSERT OR IGNORE INTO lan (ip_xarxa, ip_gateway, if_lan) 
+	BEGIN;
+	INSERT INTO lan (ip_xarxa, ip_gateway, if_lan)
 	VALUES ('$ip_xarxa', '$ip_gateway', 'br0.$vid');
-
-	INSERT OR IGNORE INTO vlan (vid, nom, lan_id)
-	SELECT $vid, '$nom', id
-	FROM lan
-	WHERE ip_xarxa='$ip_xarxa';
-	"
+	INSERT INTO vlan (vid, nom, lan_id)
+	SELECT $vid, '$nom', id FROM lan WHERE ip_xarxa='$ip_xarxa';
+	COMMIT;
+	" && echo "OK: VLAN $vid ($nom) creada"
 }
 
 fnc_lan_config_vlan_esborrar() {
-	echo fnc_lan_config_vlan_esborrar
-	
+	#echo fnc_lan_config_vlan_esborrar
+
 	MSG="Err: es 1 argumento vid"
 	if [ $# -lt 1 ]; then
 		echo "$MSG"
 		exit 1
 	fi
-	
+
+	if ! fnc_lan_val_vid "$1"; then
+		echo "Error: el vid ha de ser un numero entre 1 i 4094"
+		return 1
+	fi
+	vid=$((10#$1))
+
+	if fnc_lan_vlan_protegida "$vid"; then
+		echo "Error: la VLAN $vid no es pot esborrar"
+		return 1
+	fi
+	if [ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM vlan WHERE vid=$vid;")" = "0" ]; then
+		echo "Error: no existeix la VLAN $vid"
+		return 1
+	fi
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys = ON;
-	
+
 	DELETE FROM lan
 	WHERE id = (
 		SELECT lan_id
 		FROM vlan
-		WHERE vid = '$1'
+		WHERE vid = $vid
 	);
-	"
+	" && echo "OK: VLAN $vid esborrada"
 }
 
 fnc_lan_config_vlan_modificar() {
-	echo fnc_lan_config_vlan_modificar
-	
+	#echo fnc_lan_config_vlan_modificar
+
 	MSG="Err: son 4 argumentos vid nom ip_xarxa ip_gateway"
 	if [ $# -lt 4 ]; then
 		echo "$MSG"
 		exit 1
 	fi
-	
+
 	vid=$1
 	nom=$2
 	ip_xarxa=$3
 	ip_gateway=$4
-	
+
+	fnc_lan_val_camps_vlan "$vid" "$nom" "$ip_xarxa" "$ip_gateway" || return 1
+	vid=$((10#$vid))
+
+	if [ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM vlan WHERE vid=$vid;")" = "0" ]; then
+		echo "Error: no existeix la VLAN $vid"
+		return 1
+	fi
+	# la xarxa no pot ser la d'una altra VLAN
+	if [ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM lan WHERE ip_xarxa='$ip_xarxa' AND id <> (SELECT lan_id FROM vlan WHERE vid=$vid);")" != "0" ]; then
+		echo "Error: la xarxa $ip_xarxa ja la fa servir una altra VLAN"
+		return 1
+	fi
+
 	sqlite3 "$DIR_BD/$BD" "
 	PRAGMA foreign_keys=ON;
-	
+	BEGIN;
 	UPDATE lan
 	SET ip_xarxa='$ip_xarxa', ip_gateway='$ip_gateway'
 	WHERE id = (
 		SELECT lan_id
 		FROM vlan
-		WHERE vid='$vid'
+		WHERE vid=$vid
 	);
 
 	UPDATE vlan
 	SET nom='$nom'
-	WHERE vid='$vid';
-	"
+	WHERE vid=$vid;
+	COMMIT;
+	" && echo "OK: VLAN $vid modificada"
 }
 
+# Una linia per VLAN: vid|nom|ip_xarxa|ip_gateway|if_lan
 fnc_lan_config_vlan_mostrar() {
-	echo fnc_lan_config_vlan_mostrar
-	
-	sqlite3 -header -column "$DIR_BD/$BD" "
-	SELECT vlan.vlanid, vlan.nom, lan.ip_xarxa, lan.ip_gateway, lan.if_lan
+	#echo fnc_lan_config_vlan_mostrar
+
+	sqlite3 -separator '|' "$DIR_BD/$BD" "
+	SELECT vlan.vid, vlan.nom, lan.ip_xarxa, lan.ip_gateway, lan.if_lan
 	FROM vlan
-	JOIN lan ON vlan.lan_id = lan.id;
+	JOIN lan ON vlan.lan_id = lan.id
+	ORDER BY vlan.vid;
 	"
 }
-

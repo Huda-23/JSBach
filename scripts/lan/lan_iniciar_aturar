@@ -3,58 +3,106 @@
 ######################################################################
 ###  Iniciar
 ######################################################################
+# Crea el bridge br0 (con vlan_filtering), una interficie br0.X per cada
+# VLAN (amb la IP del gateway) i posa cada port del bridge a les seves VLAN
+# (untag i tag), tot llegit de la base de dades.
 fnc_lan_iniciar() {
-	echo fnc_lan_iniciar
-	
+	#echo fnc_lan_iniciar
+
+	local vid ip_gateway if_lan interf vlan_untag vlans_tag v wan_int=""
+
+	# La interficie WAN no pot ser mai un port del bridge (es perdria internet)
+	if [ -f "$DIR_WAN/wan.conf" ]; then
+		wan_int=$(sed -n 's/^WAN_INT=//p' "$DIR_WAN/wan.conf" | tr -d '"' | head -n1)
+	fi
+
+	##################################
+	###  Bridge
+	##################################
+
+	if ! ip link show br0 &>/dev/null; then
+		if ! ip link add name br0 type bridge vlan_filtering 1; then
+			echo "Error: no s'ha pogut crear el bridge br0"
+			return 1
+		fi
+	fi
+	ip link set dev br0 up
+
 	##################################
 	###  Vlans
 	##################################
-	
-	ip l a name br0 typw bridge vlan_filtering 1
-	ip l s dev br0 up
-	
-	sqlite3 "$DIR_BD/$BD" "
-	SELECT vlan.vid, lan.ip_gateway, lan.if_lan
-	FROM vlan JOIN lan ON vlan.lan_id = lan.id;
-	" | while IFS='||' read -r vid ip_gateway if_lan; do
-		echo ip a l br0 name "$ip_lan" type vlan id "$vid"
-		echo ip a a "$ip_gateway" dev "$if_lan"
-		echo ip l s dev "$if_lan" up
-	done
-	
-	
+
+	while IFS='|' read -r vid ip_gateway if_lan; do
+		[ -z "$vid" ] && continue
+
+		if ! ip link show "$if_lan" &>/dev/null; then
+			ip link add link br0 name "$if_lan" type vlan id "$vid"
+		fi
+		bridge vlan add dev br0 vid "$vid" self
+		ip addr replace "$ip_gateway" dev "$if_lan"
+		ip link set dev "$if_lan" up
+	done < <(sqlite3 -separator '|' "$DIR_BD/$BD" "
+		SELECT vlan.vid, lan.ip_gateway, lan.if_lan
+		FROM vlan JOIN lan ON vlan.lan_id = lan.id
+		ORDER BY vlan.vid;")
+
 	##################################
 	###  Tag Untag
 	##################################
-	
-	qlite3 "$DIR_BD/$BD" "
-	SELECT interface.vlan, vlan_untag, vlans_tag FROM bridge_ports;
-	"| while IFS='|' read -r interface vlan_untag vlans_tag; do
-		ip l s "$interface" master br0
-		ip l s dev "$interface" up
-		bridge vlan del dev $interface vid 1 pvid untagged
-		
-		if ["$vlan_untag" != "0" ]; then
-			bridge vlan add dev $interface vid $vlan_untag pvid untagged
-			bridge vlan add dev br0 vid $vlan_untag self
-		
+
+	while IFS='|' read -r interf vlan_untag vlans_tag; do
+		[ -z "$interf" ] && continue
+
+		if [ -n "$wan_int" ] && [ "$interf" = "$wan_int" ]; then
+			echo "Avis: $interf es la interficie WAN, no s'afegeix al bridge"
+			continue
 		fi
-		if ["$vlans_tag" != "0" ]; then
-			for CAMP in ${vlans_tag//-/ }; do
-				bridge vlan add dev $interface vid $CAMP
-				bridge vlan add dev br0 vid $CAMP self
+		if ! ip link show "$interf" &>/dev/null; then
+			echo "Avis: la interficie $interf no existeix, s'ignora"
+			continue
+		fi
+
+		ip link set dev "$interf" master br0
+		ip link set dev "$interf" up
+		# Per defecte un port nou pertany a la VLAN 1: es treu i es posen les nostres
+		bridge vlan del dev "$interf" vid 1 2>/dev/null
+
+		if [ "$vlan_untag" != "0" ]; then
+			bridge vlan add dev "$interf" vid "$vlan_untag" pvid untagged
+		fi
+		if [ "$vlans_tag" != "0" ]; then
+			for v in ${vlans_tag//-/ }; do
+				bridge vlan add dev "$interf" vid "$v"
 			done
 		fi
-	done	
-	
+	done < <(sqlite3 -separator '|' "$DIR_BD/$BD" "
+		SELECT interface, vlan_untag, vlans_tag
+		FROM bridge_ports
+		ORDER BY interface;")
+
+	echo "LAN iniciada."
 }
 
 ######################################################################
 ###  Aturar
 ######################################################################
+# Esborra les interficies br0.X i el bridge br0. Els ports queden lliures
+# (no s'esborren, nomes deixen de ser del bridge).
 fnc_lan_aturar() {
-	echo fnc_lan_aturar
-	
-	ip l d name br0 type bridge vlan_filtering 1
-	
+	#echo fnc_lan_aturar
+
+	local if_lan
+
+	if ! ip link show br0 &>/dev/null; then
+		echo "LAN ja estava aturada."
+		return 0
+	fi
+
+	for if_lan in $(sqlite3 "$DIR_BD/$BD" "SELECT lan.if_lan FROM vlan JOIN lan ON vlan.lan_id = lan.id;"); do
+		ip link show "$if_lan" &>/dev/null && ip link del dev "$if_lan"
+	done
+
+	ip link del dev br0
+
+	echo "LAN aturada."
 }
