@@ -30,6 +30,22 @@ echo "window.top.frames['body'].location.href='/jsbach/wan/wan.cgi?comand=estat&
 echo "}"
 #########################################################################
 
+#########################################################################
+#Funcio enrutar
+echo "function enrutar(){"
+echo "window.top.frames['menu'].location.href='/jsbach/enrutar/enrutar-menu.cgi';"
+echo "window.top.frames['body'].location.href='/jsbach/enrutar/enrutar.cgi?comand=estat&';"
+echo "}"
+#########################################################################
+
+#########################################################################
+#Funcio lan
+echo "function lan(){"
+echo "window.top.frames['menu'].location.href='/jsbach/lan/lan-menu.cgi';"
+echo "window.top.frames['body'].location.href='/jsbach/lan/lan-vlan.cgi';"
+echo "}"
+#########################################################################
+
 echo "</script>"
 
 echo "<table width='100%'>"
@@ -39,6 +55,16 @@ echo "  <td>"
 #########################################################################
 #Exemple nou boto
 echo "      <button onclick='wan()'>WAN</button>"
+#########################################################################
+
+#########################################################################
+#Boto enrutar
+echo "      <button onclick='enrutar()'>ENRUTAR</button>"
+#########################################################################
+
+#########################################################################
+#Boto lan
+echo "      <button onclick='lan()'>LAN</button>"
 #########################################################################
 echo "  </td>"
 echo "  </tr>"
