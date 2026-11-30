@@ -1,13 +1,17 @@
 #!/bin/bash
 
 fnc_enrutar_aturar() {
-	echo fnc_enrutar_aturar
+	#echo fnc_enrutar_aturar
 
-	iptables -t nat -D POSTROUTING -o "$WAN_INT" -j MASQUERADE
+	# Solo se borra la regla NAT si existe
+	if iptables -t nat -C POSTROUTING -o "$WAN_INT" -j MASQUERADE 2>/dev/null; then
+		iptables -t nat -D POSTROUTING -o "$WAN_INT" -j MASQUERADE
+	fi
 
-    sysctl -w net.ipv4.ip_forward=0
+	sysctl -w net.ipv4.ip_forward=0
 
-	ip a d "$LAN_IP" dev "$LAN_INT"
-	ip l s dev "$LAN_INT" down
+	ip addr del "$LAN_IP" dev "$LAN_INT" 2>/dev/null
+	ip l s dev "$LAN_INT" down 2>/dev/null
 
+	echo "Enrutamiento detenido."
 }

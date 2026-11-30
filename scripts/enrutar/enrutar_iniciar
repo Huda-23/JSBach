@@ -1,24 +1,23 @@
 #!/bin/bash
 
 fnc_enrutar_iniciar() {
-	echo fnc_enrutar_iniciar
-	
-	# RESULTAT=$($DIR_ENRUTAR/enrutar estat | head -n 1)
-#
-	# if [ "$RESULTAT" = "ACTIVAT" ]; then
-	# 	echo "Ya está activado"
-	# 	exit 1
-	# fi
+	#echo fnc_enrutar_iniciar
 
+	if ! ip link show "$LAN_INT" &>/dev/null; then
+		echo "Error: no existe la interfaz $LAN_INT"
+		return 1
+	fi
 
-	ip a a "$LAN_IP" dev "$LAN_INT"
+	# replace: no falla si la IP ya estaba puesta
+	ip addr replace "$LAN_IP" dev "$LAN_INT"
 	ip l s dev "$LAN_INT" up
 
 	sysctl -w net.ipv4.ip_forward=1
-	
-	iptables -t nat -A POSTROUTING -o $WAN_INT -j MASQUERADE
+
+	# Solo se añade la regla NAT si no existe (evita duplicados)
+	if ! iptables -t nat -C POSTROUTING -o "$WAN_INT" -j MASQUERADE 2>/dev/null; then
+		iptables -t nat -A POSTROUTING -o "$WAN_INT" -j MASQUERADE
+	fi
 
 	echo "Enrutamiento iniciado."
-	
 }
-e
