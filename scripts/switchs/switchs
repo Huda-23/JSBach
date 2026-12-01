@@ -1,0 +1,78 @@
+#!/bin/bash
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../utils/variables.conf"
+
+######################################################################
+###  Configurar
+######################################################################
+
+fnc_switchs_configurar() {
+	#echo fnc_switchs_configurar
+	MSG="Error: opcio desconeguda falta [ guardar | esborrar | mostrar | mostrar_run | salvar_conf ]"
+
+	# Comprovem que hi hagi almenys un argument
+	if [ $# -lt 1 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	OPCIO_1=$1
+	shift
+
+	source "$DIR_SWITCHS/switchs_config"
+
+	case "$OPCIO_1" in
+	guardar)
+		fnc_switchs_config_guardar "$@"
+		;;
+	esborrar)
+		fnc_switchs_config_esborrar "$@"
+		;;
+	mostrar)
+		fnc_switchs_config_mostrar "$@"
+		;;
+	mostrar_run)
+		fnc_switchs_config_mostrar_run "$@"
+		;;
+	salvar_conf)
+		fnc_switchs_config_salvar_conf "$@"
+		;;
+	*)
+		echo "$MSG"
+		;;
+	esac
+}
+
+######################################################################
+###  MAIN
+######################################################################
+
+source "$DIR_BD/switchs_bd"
+fnc_switchs_inici_bd
+
+source "$DIR_SWITCHS/switchs.conf"
+
+MSG="Error: opcio desconeguda falta [ configurar | estat ]"
+
+# Comprovem que hi hagi almenys un argument
+if [ $# -lt 1 ]; then
+	echo "$MSG"
+	exit 1
+fi
+
+OPCIO_1=$1
+shift
+
+case "$OPCIO_1" in
+configurar)
+	fnc_switchs_configurar "$@"
+	;;
+estat)
+	source "$DIR_SWITCHS/switchs_estat"
+	fnc_switchs_estat "$@"
+	;;
+*)
+	echo "$MSG"
+	;;
+esac

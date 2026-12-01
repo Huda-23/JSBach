@@ -1,0 +1,75 @@
+#!/usr/bin/expect -f
+
+# Es connecta a un switch per telnet i executa una accio.
+# Us: switchs_telnet.exp <ip> <usuari> <accio>    (accio: run | salvar)
+# El password arriba per la variable d'entorn SW_PASS (aixi no surt a "ps").
+#
+# Els textos que s'esperen (User:, Password:, >, #, "Press any key") son
+# els habituals dels TP-Link JetStream. Si el switch de classe respon
+# diferent, cal ajustar-los aqui.
+
+set timeout 10
+set ip    [lindex $argv 0]
+set user  [lindex $argv 1]
+set accio [lindex $argv 2]
+set pass  $env(SW_PASS)
+
+log_user 0
+
+spawn telnet $ip
+
+######################################################################
+###  Login
+######################################################################
+
+expect {
+	-re "(?i)(user|login|username):" { send "$user\r"; exp_continue }
+	-re "(?i)password:"              { send "$pass\r" }
+	timeout { puts "Error: el switch $ip no respon"; exit 1 }
+	eof     { puts "Error: no s'ha pogut connectar a $ip per telnet"; exit 1 }
+}
+
+expect {
+	-re "(?i)(fail|incorrect|invalid|denied)" { puts "Error: usuari o password incorrectes"; exit 1 }
+	-re ">\\s*$" { send "enable\r"; exp_continue }
+	-re "(?i)password:" { send "$pass\r"; exp_continue }
+	-re "#\\s*$" { }
+	timeout { puts "Error: no s'ha arribat al mode enable"; exit 1 }
+}
+
+######################################################################
+###  Accions
+######################################################################
+
+set sortida ""
+
+switch -- $accio {
+	run {
+		send "show running-config\r"
+		expect {
+			-re "(?i)(press any key|--more--)" {
+				append sortida $expect_out(buffer)
+				send " "
+				exp_continue
+			}
+			-re "#\\s*$" { append sortida $expect_out(buffer) }
+			timeout { puts "Error: el switch ha deixat de respondre"; exit 1 }
+		}
+	}
+	salvar {
+		set timeout 30
+		send "copy running-config startup-config\r"
+		expect {
+			-re "#\\s*$" { append sortida $expect_out(buffer) }
+			timeout { puts "Error: el switch ha deixat de respondre"; exit 1 }
+		}
+	}
+	default {
+		puts "Error: accio desconeguda (run | salvar)"
+		exit 1
+	}
+}
+
+send "exit\r"
+puts $sortida
+exit 0

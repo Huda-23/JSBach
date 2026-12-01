@@ -46,6 +46,14 @@ echo "window.top.frames['body'].location.href='/jsbach/lan/lan-vlan.cgi';"
 echo "}"
 #########################################################################
 
+#########################################################################
+#Funcio switchs
+echo "function switchs(){"
+echo "window.top.frames['menu'].location.href='/jsbach/switchs/switchs-menu.cgi';"
+echo "window.top.frames['body'].location.href='/jsbach/switchs/switchs.cgi';"
+echo "}"
+#########################################################################
+
 echo "</script>"
 
 echo "<table width='100%'>"
@@ -65,6 +73,11 @@ echo "      <button onclick='enrutar()'>ENRUTAR</button>"
 #########################################################################
 #Boto lan
 echo "      <button onclick='lan()'>LAN</button>"
+#########################################################################
+
+#########################################################################
+#Boto switchs
+echo "      <button onclick='switchs()'>SWITCHS</button>"
 #########################################################################
 echo "  </td>"
 echo "  </tr>"

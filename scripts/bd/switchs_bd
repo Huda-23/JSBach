@@ -1,0 +1,19 @@
+#!/bin/bash
+
+
+fnc_switchs_inici_bd() {
+	#echo fnc_switchs_inici_bd
+
+	######################################################################
+	# Creacio de taules
+	######################################################################
+
+	sqlite3 "$DIR_BD/$BD" "
+	CREATE TABLE IF NOT EXISTS switchs (
+		nom TEXT PRIMARY KEY,
+		ip TEXT NOT NULL UNIQUE,
+		community TEXT NOT NULL DEFAULT 'public',
+		usuari TEXT NOT NULL,
+		password TEXT NOT NULL);
+	"
+}

@@ -1,0 +1,35 @@
+#!/bin/bash
+
+# Pregunta per SNMP el nom (sysName, OID 1.3.6.1.2.1.1.5.0) de cada switch.
+# Si respon, el switch esta ACTIVAT; si no, DESACTIVAT.
+# Totes les preguntes es fan alhora (en segon pla), aixi es tarda com a
+# molt SNMP_TIMEOUT segons encara que hi hagi molts switchs apagats.
+# Una linia per switch: nom|ip|estat
+fnc_switchs_estat() {
+	#echo fnc_switchs_estat
+
+	local nom ip community
+
+	if ! command -v snmpget &>/dev/null; then
+		echo "Error: falta el paquet snmp (sudo apt install snmp)"
+		return 1
+	fi
+
+	while IFS='|' read -r nom ip community; do
+		[ -z "$nom" ] && continue
+		(
+			# -m '' : no carrega les MIB (es fa servir l'OID numeric)
+			if snmpget -m '' -v "$SNMP_VERSIO" -c "$community" -t "$SNMP_TIMEOUT" -r 0 \
+				-Oqv "$ip" 1.3.6.1.2.1.1.5.0 &>/dev/null; then
+				echo "$nom|$ip|$ACTIVAT"
+			else
+				echo "$nom|$ip|$DESACTIVAT"
+			fi
+		) &
+	done < <(sqlite3 -separator '|' "$DIR_BD/$BD" "
+		SELECT nom, ip, community
+		FROM switchs
+		ORDER BY nom;") | sort -t '|' -k1,1
+
+	wait
+}

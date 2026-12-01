@@ -1,0 +1,159 @@
+#!/bin/bash
+
+######################################################################
+###  Validacions (els valors acaben dins d'una consulta SQL, per
+###  aixo nomes s'accepta el que es reconeix com a valid)
+######################################################################
+
+# Nom: lletres, numeros, guio i guio baix (1-32 caracters, sense espais)
+fnc_switchs_val_nom() {
+	[[ "$1" =~ ^[A-Za-z0-9_-]{1,32}$ ]]
+}
+
+# IP sense prefix, p.e. 10.0.1.20
+fnc_switchs_val_ip() {
+	local o
+	[[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+	for o in 1 2 3 4; do
+		(( 10#${BASH_REMATCH[o]} <= 255 )) || return 1
+	done
+}
+
+# Community, usuari i password: sense espais ni cometes (1-32 caracters)
+fnc_switchs_val_text() {
+	[[ "$1" =~ ^[A-Za-z0-9._@#+=:-]{1,32}$ ]]
+}
+
+######################################################################
+###  Configurar Guardar
+######################################################################
+
+fnc_switchs_config_guardar() {
+	#echo fnc_switchs_config_guardar
+
+	MSG="Err: son 5 arguments nom ip community usuari password"
+	if [ $# -lt 5 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	nom=$1
+	ip=$2
+	community=$3
+	usuari=$4
+	password=$5
+
+	if ! fnc_switchs_val_nom "$nom"; then
+		echo "Error: el nom nomes pot tenir lletres, numeros, - i _ (maxim 32, sense espais)"; return 1
+	fi
+	if ! fnc_switchs_val_ip "$ip"; then
+		echo "Error: la ip no es valida (format 10.0.1.20)"; return 1
+	fi
+	if ! fnc_switchs_val_text "$community"; then
+		echo "Error: la community no es valida (sense espais ni cometes)"; return 1
+	fi
+	if ! fnc_switchs_val_text "$usuari"; then
+		echo "Error: l'usuari no es valid (sense espais ni cometes)"; return 1
+	fi
+	if ! fnc_switchs_val_text "$password"; then
+		echo "Error: el password no es valid (sense espais ni cometes)"; return 1
+	fi
+
+	if [ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM switchs WHERE nom='$nom';")" != "0" ]; then
+		echo "Error: ja existeix el switch $nom"
+		return 1
+	fi
+	if [ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM switchs WHERE ip='$ip';")" != "0" ]; then
+		echo "Error: la ip $ip ja la te un altre switch"
+		return 1
+	fi
+
+	sqlite3 "$DIR_BD/$BD" "
+	INSERT INTO switchs (nom, ip, community, usuari, password)
+	VALUES ('$nom', '$ip', '$community', '$usuari', '$password');
+	" && echo "OK: switch $nom ($ip) guardat"
+}
+
+######################################################################
+###  Configurar Esborrar
+######################################################################
+
+fnc_switchs_config_esborrar() {
+	#echo fnc_switchs_config_esborrar
+
+	MSG="Err: es 1 argument nom"
+	if [ $# -lt 1 ]; then
+		echo "$MSG"
+		exit 1
+	fi
+
+	nom=$1
+
+	if ! fnc_switchs_val_nom "$nom"; then
+		echo "Error: el nom no es valid"; return 1
+	fi
+	if [ "$(sqlite3 "$DIR_BD/$BD" "SELECT COUNT(*) FROM switchs WHERE nom='$nom';")" = "0" ]; then
+		echo "Error: no existeix el switch $nom"
+		return 1
+	fi
+
+	sqlite3 "$DIR_BD/$BD" "DELETE FROM switchs WHERE nom='$nom';" \
+		&& echo "OK: switch $nom esborrat"
+}
+
+######################################################################
+###  Configurar Mostrar
+######################################################################
+
+# Una linia per switch: nom|ip|community|usuari  (el password no es mostra)
+fnc_switchs_config_mostrar() {
+	#echo fnc_switchs_config_mostrar
+
+	sqlite3 -separator '|' "$DIR_BD/$BD" "
+	SELECT nom, ip, community, usuari
+	FROM switchs
+	ORDER BY nom;
+	"
+}
+
+######################################################################
+###  Telnet (expect): mostrar run i salvar conf
+######################################################################
+
+# Busca el switch a la BD i crida l'script expect. $1 = nom, $2 = run|salvar
+fnc_switchs_telnet() {
+	#echo fnc_switchs_telnet
+
+	local nom=$1 accio=$2 ip usuari password
+
+	if ! fnc_switchs_val_nom "$nom"; then
+		echo "Error: el nom no es valid"; return 1
+	fi
+	if ! command -v expect &>/dev/null || ! command -v telnet &>/dev/null; then
+		echo "Error: falten els paquets expect i telnet (sudo apt install expect telnet)"
+		return 1
+	fi
+
+	IFS='|' read -r ip usuari password < <(sqlite3 -separator '|' "$DIR_BD/$BD" \
+		"SELECT ip, usuari, password FROM switchs WHERE nom='$nom';")
+	if [ -z "$ip" ]; then
+		echo "Error: no existeix el switch $nom"
+		return 1
+	fi
+
+	# Es treuen els \r, els avisos de paginacio i la linia de la comanda
+	SW_PASS="$password" expect "$DIR_SWITCHS/switchs_telnet.exp" "$ip" "$usuari" "$accio" \
+		| tr -d '\r' \
+		| sed -e 's/.*[Pp]ress any key[^)]*)\?//' -e 's/--[Mm]ore--//' \
+		| grep -v -e '^show running-config$' -e '^copy running-config startup-config$'
+}
+
+fnc_switchs_config_mostrar_run() {
+	[ $# -lt 1 ] && { echo "Err: es 1 argument nom"; exit 1; }
+	fnc_switchs_telnet "$1" run
+}
+
+fnc_switchs_config_salvar_conf() {
+	[ $# -lt 1 ] && { echo "Err: es 1 argument nom"; exit 1; }
+	fnc_switchs_telnet "$1" salvar
+}
